@@ -210,9 +210,16 @@ page+="<p><a href=\"/\">&larr; all packages</a></p>
 [[ $in_pkglist -eq 0 ]] && page+="<div class=\"notice\">This package is not in <code>pkglist.txt</code>.</div>"
 
 # Quick facts line
+if ext_is_package "$pkg"; then
+    _up="$(ext_conf_get "${EXTERNAL_DIR}/${pkg}/source.conf" UPSTREAM_URL 2>/dev/null || true)"
+    links_html="External package &mdash; PKGBUILD template lives in the aur-forge repo (<code>external/$(h "$pkg")/</code>), versioned from upstream release tags"
+    if [[ "$_up" =~ ^https:// ]]; then links_html+=" &middot; <a href=\"$(h "$_up")\">Upstream</a>"; fi
+else
+    links_html="<a href=\"https://aur.archlinux.org/packages/$(h "$pkg")\">AUR page</a> &middot; <a href=\"https://aur.archlinux.org/cgit/aur.git/log/?h=$(h "$pkg")\">AUR git log</a>"
+fi
 facts="<table class=\"facts\"><tbody>
 <tr><th>Repo version (db)</th><td>$(h "${db_ver:-—}")</td></tr>
-<tr><th>Links</th><td><a href=\"https://aur.archlinux.org/packages/$(h "$pkg")\">AUR page</a> &middot; <a href=\"https://aur.archlinux.org/cgit/aur.git/log/?h=$(h "$pkg")\">AUR git log</a>"
+<tr><th>Links</th><td>${links_html}"
 [[ -n "$issue_url" ]] && facts+=" &middot; <a href=\"$(h "$issue_url")\">GitHub Issue #$(h "$issue_num")</a>"
 facts+="</td></tr></tbody></table>"
 page+="$facts"
