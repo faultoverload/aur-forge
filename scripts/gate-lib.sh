@@ -91,6 +91,12 @@ approve_pkg() {
         '{ install_manifest: $install_manifest, function_bodies: $function_bodies }' \
         > "${extras}.tmp.$$"
     mv -f "${extras}.tmp.$$" "$extras"
+
+    # The package now has a trusted PKGBUILD, so any quarantined clone left
+    # from an earlier scan is obsolete. Without this a package that was
+    # quarantined once and later passed the gate (version bump, hash match)
+    # kept showing as "quarantined" on the status page forever.
+    discard_stashes "$pkg"
 }
 
 # --- quarantine decisions ----------------------------------------------------
@@ -121,7 +127,12 @@ quarantine_decision() {
             [[ "$rc" -eq 2 ]] && flagged=true
         fi
         VERSION="$(grep -E '^pkgver=|^pkgrel=' "$stash/PKGBUILD" | awk -F= '{print $2}' | xargs | tr ' ' '-' || echo unknown)"
-        srcsha="$(capture_srcinfo "$stash" | sha256sum | awk '{print $1}')"
+        # The .SRCINFO hash is informational (stored, never compared). It must
+        # NOT be able to abort the approval: `makepkg --printsrcinfo` exits
+        # non-zero when run as root (lighttpd/the scheduler run as root here),
+        # and with `set -e pipefail` in build.sh that silently killed every
+        # approve before anything was recorded. Same tolerance as the gate.
+        srcsha="$(capture_srcinfo "$stash" 2>/dev/null | sha256sum | awk '{print $1}')" || true
         approve_pkg "$pkg" "$sha" "$srcsha" "$VERSION" "${DECISION_ISSUE:-null}" \
             "approved by ${DECIDED_BY:-faultoverload} after review of the quarantined PKGBUILD" \
             "$(capture_install_manifest "$stash" | jq -c .)" \

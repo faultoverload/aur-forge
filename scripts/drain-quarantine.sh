@@ -186,7 +186,14 @@ while [[ "$ISSUE_INDEX" -lt "$TOTAL" ]]; do
         # quarantines the package again — an approval could never take effect.
         # (If there is no stashed clone, e.g. a rebuild already approved it, the
         # decision step is a no-op and the rebuild proceeds.)
-        "$BUILD_SH" --approve="$PKG" --by="github-label" --issue="$NUMBER" >>"$BUILD_LOG" 2>&1 || true
+        # rc 4 = nothing quarantined (already approved) and is fine; anything
+        # else means the approval was NOT recorded, so say so loudly instead of
+        # letting the rebuild below re-quarantine the package with no trace.
+        approve_rc=0
+        "$BUILD_SH" --approve="$PKG" --by="github-label" --issue="$NUMBER" >>"$BUILD_LOG" 2>&1 || approve_rc=$?
+        if [[ "$approve_rc" -ne 0 && "$approve_rc" -ne 4 ]]; then
+            warn "recording the approval of ${PKG} failed (rc=${approve_rc}); see the build log in the Issue comment"
+        fi
         if "$BUILD_SH" --only="$PKG" >>"$BUILD_LOG" 2>&1; then
             close_issue_with_comment "$NUMBER" \
                 "$(printf '**drain-quarantine:** rebuild succeeded.\n\n```\n%s\n```' \

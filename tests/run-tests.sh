@@ -596,7 +596,39 @@ rc=0; quarantine_decision approve 'bad/name' >/dev/null 2>&1 || rc=$?
 assert_eq "$rc" "2" "invalid package name → 2"
 clear_rejection demo; rejection_matches demo "$want_sha" && fail "clear_rejection did nothing" || pass "clear_rejection forgets the rejection"
 
+# --- approve must survive a failing makepkg (regression) ---------------------
+# `makepkg --printsrcinfo` exits 10 when run as root, which is how the web UI and
+# the scheduler run it. build.sh runs with `set -euo pipefail`, so the approval
+# used to abort silently BEFORE anything was written. Reproduce with a makepkg
+# stub that fails, under the same shell options, in a subshell.
+mkdir -p "${TEST_TMP}/stub-bin"
+printf '#!/bin/sh\necho "==> ERROR: Running makepkg as root is not allowed" >&2\nexit 10\n' > "${TEST_TMP}/stub-bin/makepkg"
+chmod +x "${TEST_TMP}/stub-bin/makepkg"
+export QUARANTINE_DIR="${TEST_TMP}/qdir-root"; mkdir -p "$QUARANTINE_DIR/rootpkg-111"
+cp "$QM/PKGBUILD" "$QUARANTINE_DIR/rootpkg-111/PKGBUILD"
+root_sha="$(sha256sum "$QUARANTINE_DIR/rootpkg-111/PKGBUILD" | awk '{print $1}')"
+# Run in a separate bash process: a `|| rc=$?` on an in-shell subshell would put
+# it in a context where `set -e` is ignored, and the test could never see the bug.
+rc=0
+out="$( PATH="${TEST_TMP}/stub-bin:${PATH}" DECIDED_BY=tester EXPECT_SHA="$root_sha" bash -c '
+          set -euo pipefail
+          source "$1/approval-store.sh"; source "$1/gate-lib.sh"
+          quarantine_decision approve rootpkg' _ "$SCRIPTS" 2>&1 )" || rc=$?
+assert_eq "$rc" "0" "approve succeeds under set -euo pipefail even when makepkg fails (root)"
+[[ -s "${APPROVALS_DIR}/rootpkg.json" ]] && pass "approval was recorded despite the makepkg failure" || fail "no approval recorded when makepkg fails: $out"
+assert_eq "$(jq -r .pkgbuild_sha256 "${APPROVALS_DIR}/rootpkg.json" 2>/dev/null)" "$root_sha" "approval pins the reviewed PKGBUILD hash"
+[[ ! -d "$QUARANTINE_DIR/rootpkg-111" ]] && pass "stash discarded after the approval" || fail "stash still present after approval"
+
+# A gate/refresh approval clears quarantine clones left by an earlier scan, so a
+# package that later passed no longer shows as quarantined (stale-stash ghost).
+export QUARANTINE_DIR="${TEST_TMP}/qdir-stale"; mkdir -p "$QUARANTINE_DIR/ghost-100" "$QUARANTINE_DIR/ghost-200" "$QUARANTINE_DIR/ghostly-300"
+echo old > "$QUARANTINE_DIR/ghost-100/PKGBUILD"; echo old > "$QUARANTINE_DIR/ghost-200/PKGBUILD"; echo keep > "$QUARANTINE_DIR/ghostly-300/PKGBUILD"
+approve_pkg ghost "$(printf 'a%.0s' $(seq 64))" "x" "1-1" null "refreshed" "[]" "" false "" >/dev/null 2>&1
+[[ ! -d "$QUARANTINE_DIR/ghost-100" && ! -d "$QUARANTINE_DIR/ghost-200" ]] && pass "approve_pkg clears obsolete quarantine stashes" || fail "stale stashes survived approve_pkg"
+[[ -d "$QUARANTINE_DIR/ghostly-300" ]] && pass "approve_pkg leaves another package's stash alone" || fail "approve_pkg removed a different package's stash"
+
 # --- package.cgi -------------------------------------------------------------
+export QUARANTINE_DIR="${TEST_TMP}/qdir"
 CGI_ENV=( PKG_PAGE_OFFLINE=1 APPROVALS_DIR="$APPROVALS_DIR" QUARANTINE_DIR="$QUARANTINE_DIR" REPO_DIR="${TEST_TMP}/pk-repo"
           PKGLIST="${TEST_TMP}/pk-pkglist" CSRF_SECRET_FILE="${TEST_TMP}/pk-csrf" ABI_STATE_DIR="${TEST_TMP}/pk-abi"
           CHECK_ABI=/nonexistent AUR_FORGE_LOG_FILE="${TEST_TMP}/pk.log" )
