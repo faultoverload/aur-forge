@@ -11,3 +11,7 @@
 # visual-studio-code-bin
 # obsidian
 # slack-desktop
+
+# Packages that live in this repo's external/ directory (PKGBUILD template +
+# upstream release-tag tracking) are listed by plain name like any other:
+# bootvine

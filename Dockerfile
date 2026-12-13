@@ -140,6 +140,9 @@ COPY scripts/      /usr/local/lib/aur-forge/
 COPY cgi-bin/      /usr/lib/aur-forge/cgi-bin/
 COPY www/          /usr/share/aur-forge/www/
 COPY validpgp-keys/ /usr/share/aur-forge/validpgp-keys/
+# Repo-tracked package templates (see external/README.md). Baked into the image:
+# changing one means merging to main, which rebuilds + redeploys the image.
+COPY external/     /usr/share/aur-forge/external/
 COPY lighttpd.conf /etc/aur-forge/lighttpd.conf
 
 # CSRF secret is NOT baked into the image. It's generated on first
@@ -215,6 +218,7 @@ RUN chmod +x /usr/local/bin/entrypoint.sh /usr/local/bin/build.sh \
     && ln -sf /usr/local/lib/aur-forge/check-abi.sh           /usr/local/bin/check-abi.sh \
     && ln -sf /usr/local/lib/aur-forge/rebuild-bump.sh        /usr/local/bin/rebuild-bump.sh \
     && ln -sf /usr/local/lib/aur-forge/gate-lib.sh            /usr/local/bin/gate-lib.sh \
+    && ln -sf /usr/local/lib/aur-forge/external-lib.sh        /usr/local/bin/external-lib.sh \
     && ln -sf /usr/local/lib/aur-forge/pkg-analysis.sh        /usr/local/bin/pkg-analysis.sh \
     && ln -sf /usr/local/lib/aur-forge/quarantine-decide.sh   /usr/local/bin/quarantine-decide.sh \
 # Pre-create the log directories used by lighttpd (error.log, access.log)

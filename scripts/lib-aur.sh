@@ -39,6 +39,11 @@ fi
 # Defaults — all overridable from the caller's environment.
 REPO_NAME="${REPO_NAME:-aur-forge}"
 PKGLIST="${PKGLIST:-/pkglist}"
+
+# External (repo-tracked, upstream-tag-versioned) packages. Sibling file; works
+# whether lib-aur.sh is sourced from /usr/local/lib/aur-forge or a dev tree.
+# shellcheck source=scripts/external-lib.sh
+. "$(dirname "${BASH_SOURCE[0]}")/external-lib.sh"
 REPO_DIR_DEFAULT="/repo/${REPO_NAME}.x86_64"
 AUR_BASE="${AUR_BASE:-https://aur.archlinux.org/rpc/?v=5&type=multiinfo}"
 AUR_USER_AGENT="${AUR_USER_AGENT:-aur-forge/1.0 (https://github.com/faultoverload/aur-forge)}"
@@ -83,7 +88,21 @@ parse_pkglist() {
 # AUR has a ~2 req/sec rate limit; we sleep 1s between batches.
 # ----------------------------------------------------------------------
 query_aur_versions() {
-    local -a pkgs=("$@")
+    # External packages (external/<pkg>/, see scripts/external-lib.sh) are not
+    # in the AUR: report the version their upstream tag resolves to instead,
+    # so update.sh and the status page need no special cases. A failed or empty
+    # lookup prints nothing (the caller treats that as "unknown").
+    local -a pkgs=()
+    local _p _ev
+    for _p in "$@"; do
+        if ext_is_package "$_p"; then
+            if _ev="$(ext_version "$_p" 2>/dev/null)"; then
+                printf '%s\t%s\tnull\n' "$_p" "$_ev"
+            fi
+        else
+            pkgs+=("$_p")
+        fi
+    done
     [[ ${#pkgs[@]} -gt 0 ]] || return 0
 
     local BATCH_SIZE="${AUR_BATCH_SIZE:-20}"

@@ -234,7 +234,9 @@ That imports the key, writes a `[aur-forge]` stanza to `/etc/pacman.conf`, and r
 ├── serve.sh                         darkhttpd against /repo
 ├── install-repo.sh                  client-side bootstrap (key import + pacman.conf)
 ├── pkglist.txt.example              annotated sample
+├── external/                        PKGBUILD templates for non-AUR packages (bootvine); see external/README.md
 ├── scripts/
+│   ├── external-lib.sh              upstream-tag version lookup + template stamping
 │   ├── approval-store.sh            /approvals JSON helpers
 │   ├── srcinfo-diff.sh              PKGBUILD change classifier
 │   ├── open-quarantine-issue.sh     file a GitHub Issue
@@ -338,6 +340,41 @@ already served; a package that was never built is built regardless. "Up to date"
 means *repo version >= AUR version*, so our own `1.1` rebuilds do not loop.
 VCS packages (`*-git`, `*-svn`) are not supported: their AUR `Version` is stale
 by design, so the diff scan cannot tell when they changed.
+
+### Packages that are not in the AUR (`external/`)
+
+Some software is missing from the AUR, or the AUR / `extra` package lags
+upstream. For those, the PKGBUILD lives in this repo under `external/<pkg>/` and
+the version follows the project's release tags. Today: `bootvine`
+(`extra` ships 0.1.3, which hangs boot at `dracut-cmdline-ask`; fixed in 0.1.5).
+
+```
+external/<pkg>/PKGBUILD      template: `pkgver=` and a single-line `sha256sums=` are placeholders
+external/<pkg>/source.conf   UPSTREAM_TAGS_API, TAG_REGEX, SOAK_DAYS, SOURCE_URL, UPSTREAM_URL
+```
+
+Enable one by adding its plain name to `pkglist.txt` (e.g. `bootvine`); a
+directory in `external/` is what makes the name resolve there instead of the AUR.
+Everything downstream — signing, `repo-add`, ABI check, pruning, the status page —
+treats it like any other package. What differs:
+
+- **Version source.** `update.sh` (nightly) and the status page ask the upstream
+  tag API instead of the AUR RPC (`scripts/external-lib.sh`). The newest tag that
+  matches `TAG_REGEX` **and is at least `SOAK_DAYS` old** wins; pre-releases and
+  tags without a date are ignored. If nothing has passed the soak period the
+  package is skipped, not failed.
+- **Build.** `build.sh` copies the template, stamps `pkgver` and the sha256 of the
+  tag's tarball, then builds in the same clean chroot as everything else.
+  Bump `pkgrel` in the template (via PR) to rebuild an unchanged version.
+- **Gate.** The template is reviewed in git, and only `pkgver`/checksum are
+  generated, so the PKGBUILD-diff gate (made for third-party PKGBUILDs, it would
+  quarantine every bump) is skipped and the approval record is refreshed. The
+  archcanary blocklist check still runs.
+- **Updating a template** (changing `build()`, deps, the hook) is a normal PR; a
+  merge to `main` rebuilds the image, which bakes `external/` in.
+
+See [`external/README.md`](external/README.md) for adding a package, and the
+caveats of an unattended follow-the-latest policy.
 
 ### Optional LAN package cache (`PACMAN_MIRROR`)
 
@@ -527,6 +564,7 @@ To run the tests:
 ```bash
 bash tests/run-tests.sh        # existing: approval-store, srcinfo-diff, quarantine scripts
 bash tests/run-webui-tests.sh  # new: lib-aur.sh, CGI scripts, live lighttpd smoke test
+bash tests/run-external-tests.sh  # external/ packages: tag selection, soak, stamping, bootvine template
 ```
 
 The web UI test suite skips the live lighttpd smoke test if `lighttpd` is not installed; the CGI unit cases still run.
@@ -536,7 +574,7 @@ The web UI test suite skips the live lighttpd smoke test if `lighttpd` is not in
 - **Same-arch only.** Builds x86_64 for x86_64. ARM64 builds for ARM64.
 - **The diff classifier is conservative.** If the gate can't prove a
   change is benign, it quarantines. Manual approval is always possible.
-- **No automatic upstream-version watching.** Build when you want to; we don't poll the AUR.
+- **No automatic upstream-version watching for AUR packages.** The nightly check compares the AUR's `Version`; `*-git` packages never show a change. Packages under `external/` follow upstream release tags instead (see above).
 - **One signing key per repo.** Rotating it means re-signing all packages + re-importing on every client.
 
 ## License

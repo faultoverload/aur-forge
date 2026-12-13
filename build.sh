@@ -20,6 +20,8 @@ source "${SCRIPT_DIR}/open-quarantine-issue.sh"
 source "${SCRIPT_DIR}/rebuild-bump.sh"
 # shellcheck source=scripts/gate-lib.sh
 source "${SCRIPT_DIR}/gate-lib.sh"
+# shellcheck source=scripts/external-lib.sh
+source "${SCRIPT_DIR}/external-lib.sh"
 
 REPO_NAME="${REPO_NAME:-aur-forge}"
 REPO_OWNER="${REPO_OWNER:-faultoverload}"
@@ -218,6 +220,18 @@ run_gate() {
                 "archcanary flagged $pkg against known-bad list" || return $?
             return 1
         fi
+    fi
+
+    # 1b. External packages (external/<pkg>/): the PKGBUILD template — every
+    #     build()/package() line — is reviewed and merged in this repository;
+    #     only pkgver and the source checksum are generated at build time. The
+    #     hash/diff gate below exists for PKGBUILDs written by strangers and
+    #     would quarantine every single version bump, so the approval record is
+    #     just refreshed. The archcanary blocklist check above still applies.
+    if ext_is_package "$pkg"; then
+        echo "[gate] $pkg: external package (template reviewed in-repo) — approval refreshed, no diff gate"
+        refresh_approval "$pkg" "$workdir"
+        return 0
     fi
 
     # 2. Hash compare against stored approval.
@@ -501,15 +515,32 @@ for pkg in "${PKGS[@]}"; do
         continue
     fi
 
-    # Clone (or refresh) the AUR git into a scratch dir.
+    # Clone (or refresh) the AUR git into a scratch dir. External packages
+    # (external/<pkg>/, versioned from an upstream tag) are materialized from
+    # the template baked into the image instead; rc 3 = no release has passed
+    # the soak period yet, which is a skip, not a failure.
     WORK="/cache/work/${pkg}"
     rm -rf "$WORK"
-    if ! git clone --depth 1 "https://aur.archlinux.org/${pkg}.git" "$WORK" 2>/tmp/clone.err; then
-        echo "[build] FAILED to clone $pkg:" >&2
+    if ext_is_package "$pkg"; then
+        FETCH_CMD=( ext_materialize "$pkg" "$WORK" )
+    else
+        FETCH_CMD=( git clone --depth 1 "https://aur.archlinux.org/${pkg}.git" "$WORK" )
+    fi
+    fetch_rc=0
+    "${FETCH_CMD[@]}" 2>/tmp/clone.err || fetch_rc=$?
+    if (( fetch_rc == 3 )); then
+        cat /tmp/clone.err >&2
+        echo "[build] $pkg: no eligible upstream release yet — skipping"
+        SKIPPED=$((SKIPPED+1))
+        continue
+    fi
+    if (( fetch_rc != 0 )); then
+        echo "[build] FAILED to fetch sources for $pkg:" >&2
         cat /tmp/clone.err >&2
         FAILED=$((FAILED+1))
         continue
     fi
+    cat /tmp/clone.err >&2 2>/dev/null || true
 
     # Run the archcanary + diff gate. quarantine_pkg returns non-zero;
     # we count that as quarantined and move on.
